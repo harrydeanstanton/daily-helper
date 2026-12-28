@@ -293,3 +293,21 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
     z-index: 10;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* google sheet sync */
+.sync { display: flex; flex-direction: column; gap: 12px; }
+.sync p { margin: 0; }
+.stack { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
+.problem { color: var(--danger); }
+.problem:empty { display: none; }
+.sync-chip {
+    flex: none;
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    font-size: .8rem;
+    color: var(--muted);
+    text-decoration: none;
+}
+[data-sync-status][data-state="syncing"] { color: var(--accent); }
+[data-sync-status][data-state="error"] { color: var(--danger); border-color: var(--danger); }

@@ -13,8 +13,14 @@ A mobile web app (PWA) for tracking gym workouts. No build step: it is plain HTM
   than last time. Tap an exercise to see its chart.
 - **Plans**: edit exercises, rep ranges and weight steps; export/import a JSON backup.
 
-The app comes pre-loaded with the workouts from 12–26.10.2026. Data stays on the phone
+The app comes pre-loaded with the workouts from 12–26.10.2026. Data is saved on the phone
 (browser storage), so export a backup now and then.
+
+### Sync with a Google Sheet (optional)
+The app can copy every workout to a Google Sheet you own, through a small Apps Script web app.
+Your workouts are then backed up, the same on every phone, and editable as a spreadsheet.
+The app still works offline and sends changes when it is back online.
+Setup steps: [`workout/google-sheets/README.md`](workout/google-sheets/README.md).
 
 ### Put it on your phone
 1. Host the repo with GitHub Pages (Settings → Pages → deploy from this branch, root folder).
