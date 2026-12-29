@@ -56,21 +56,38 @@ function save() {
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
+// Re-render after a background change, but not while someone is typing in a field.
+let renderWaiting = false;
+const typing = () => document.activeElement && app.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
+function renderSoon() {
+    if (typing()) renderWaiting = true;
+    else render();
+}
+app.addEventListener('focusout', () => setTimeout(() => {
+    if (renderWaiting && !typing()) {
+        renderWaiting = false;
+        render();
+    }
+}, 0));
+
 // Workouts from the training log PDF, so history starts with real data.
+// Fixed ids, so the same sample data on two devices is not synced twice.
 function seed() {
-    const ex = (name, o) => Object.assign({ id: uid(), name, kind: 'weight', repMin: 10, repMax: 12, step: 2.5 }, o);
+    let n = 0;
+    const sid = () => `pdf${++n}`;
+    const ex = (name, o) => Object.assign({ id: sid(), name, kind: 'weight', repMin: 10, repMax: 12, step: 2.5 }, o);
     const W = (w, r) => ({ w, r });
     const T = t => ({ t });
     const sessions = [];
     const log = (plan, dates, rows) => dates.forEach((date, i) => sessions.push({
-        id: uid(), planId: plan.id, date, created: i,
+        id: sid(), planId: plan.id, date, created: i,
         entries: plan.exercises
             .map((e, j) => ({ exId: e.id, sets: rows[j][i] || [] }))
             .filter(en => en.sets.length),
     }));
 
     const a = {
-        id: uid(), name: 'Workout A', exercises: [
+        id: sid(), name: 'Workout A', exercises: [
             ex('Belt squat', { step: 5 }),
             ex('Hip thrust', { step: 5 }),
             ex('Hantle skos 30°', { step: 2 }),
@@ -91,7 +108,7 @@ function seed() {
     ]);
 
     const b = {
-        id: uid(), name: 'Workout B', exercises: [
+        id: sid(), name: 'Workout B', exercises: [
             ex('RDL', { step: 5 }),
             ex('Przysiad bułgarski', { step: 2 }),
             ex('Hantle pionowo', { step: 2 }),
@@ -199,7 +216,7 @@ function viewTrain() {
     const next = lastDates.indexOf([...lastDates].sort()[0]);
     const d = db.draft;
     return `
-    <header class="top"><h1>Train</h1></header>
+    <header class="top"><h1>Train</h1>${syncChip()}</header>
     ${d ? `<a class="card resume" href="#/workout">
         <span><strong>Workout in progress</strong><br><span class="muted">${esc((findPlan(d.planId) || {}).name)} · ${fmtDate(d.date)}</span></span>
         <span class="btn primary">Resume</span></a>` : ''}
@@ -306,14 +323,16 @@ function saveWorkout() {
         .map(ex => ({ exId: ex.id, sets: parseSets(ex, d.sets[ex.id] || []) }))
         .filter(en => en.sets.length);
     if (!entries.length) return toast('Log at least one set first');
-    if (d.id) {
-        const s = db.sessions.find(x => x.id === d.id);
+    let s = d.id && db.sessions.find(x => x.id === d.id);
+    if (s) {
         Object.assign(s, { date: d.date, entries });
     } else {
-        db.sessions.push({ id: uid(), planId: d.planId, date: d.date, created: Date.now(), entries });
+        s = { id: uid(), planId: d.planId, date: d.date, created: Date.now(), entries };
+        db.sessions.push(s);
     }
     db.draft = null;
     save();
+    Sync.saveSession(s);
     toast(d.id ? 'Workout updated' : 'Workout saved 💪');
     location.hash = '#/history';
 }
@@ -458,13 +477,45 @@ function viewPlans() {
         <label class="row">Rest timer (seconds) <input class="tiny" inputmode="numeric" data-setting="rest" value="${db.settings.rest}"></label>
     </section>
 
+    <h2 class="section">Google Sheet sync</h2>
+    ${viewSync()}
+
     <h2 class="section">Your data</h2>
     <section class="card">
-        <p class="muted small">Workouts are stored only on this device. Export a backup now and then, or to move to a new phone.</p>
+        <p class="muted small">${Sync.connected()
+            ? 'Workouts are saved on this phone and copied to your Google Sheet.'
+            : 'Workouts are stored only on this device. Export a backup now and then, or to move to a new phone.'}</p>
         <div class="row gap wrap">
             <button class="btn" data-act="export">Export backup</button>
             <label class="btn">Import backup<input type="file" accept="application/json,.json" data-act="import" hidden></label>
             <button class="btn danger" data-act="wipe">Delete all data</button>
+        </div>
+    </section>`;
+}
+
+function syncChip() {
+    return Sync.connected() ? `<a href="#/plans" class="sync-chip" data-sync-status>${esc(Sync.statusText())}</a>` : '';
+}
+
+function viewSync() {
+    if (!Sync.connected()) {
+        return `
+    <section class="card sync">
+        <p class="small">Keep a copy of every set in a Google Sheet, so your workouts are safe and the same on every device.
+            <a href="${Sync.setupUrl}" target="_blank" rel="noopener">How to set up the sheet</a></p>
+        <label class="stack">Web app link<input id="sync-url" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"></label>
+        <label class="stack">Password<input id="sync-key" type="password" autocomplete="off"></label>
+        <p class="small problem" id="sync-error" role="alert"></p>
+        <button class="btn primary" data-act="sync-connect">Connect</button>
+    </section>`;
+    }
+    return `
+    <section class="card sync">
+        <p class="row gap"><span>Status</span><strong data-sync-status>${esc(Sync.statusText())}</strong></p>
+        ${Sync.problem() ? `<p class="small problem">${esc(Sync.problem())}</p>` : ''}
+        <div class="row gap wrap">
+            <button class="btn" data-act="sync-now">Sync now</button>
+            <button class="btn danger" data-act="sync-disconnect">Disconnect</button>
         </div>
     </section>`;
 }
@@ -536,6 +587,7 @@ app.addEventListener('click', e => {
         case 'delete':
             if (!confirm('Delete this workout?')) return;
             db.sessions = db.sessions.filter(s => s.id !== id);
+            Sync.deleteSession(id);
             break;
         case 'prog-plan':
             ui.progPlan = planId;
@@ -543,13 +595,16 @@ app.addEventListener('click', e => {
             break;
         case 'add-plan':
             db.plans.push({ id: uid(), name: `Workout ${String.fromCharCode(65 + db.plans.length)}`, exercises: [] });
+            Sync.savePlans();
             break;
         case 'del-plan':
             if (!confirm(`Delete “${p.name}”? Its logged workouts stay in History.`)) return;
             db.plans = db.plans.filter(x => x !== p);
+            Sync.savePlans();
             break;
         case 'add-ex':
             p.exercises.push({ id: uid(), name: 'New exercise', kind: 'weight', repMin: 10, repMax: 12, step: 2.5 });
+            Sync.savePlans();
             break;
         case 'del-ex': {
             const ex = p.exercises.find(x => x.id === exId);
@@ -557,6 +612,7 @@ app.addEventListener('click', e => {
             // Keep the exercise so past workouts still show its name.
             if (db.sessions.some(s => s.entries.some(en => en.exId === exId))) ex.archived = true;
             else p.exercises = p.exercises.filter(x => x !== ex);
+            Sync.savePlans();
             break;
         }
         case 'move': {
@@ -564,6 +620,7 @@ app.addEventListener('click', e => {
             while (p.exercises[j] && p.exercises[j].archived) j += +el.dataset.dir;
             if (j < 0 || j >= p.exercises.length) return;
             [p.exercises[i], p.exercises[j]] = [p.exercises[j], p.exercises[i]];
+            Sync.savePlans();
             break;
         }
         case 'export': {
@@ -576,8 +633,34 @@ app.addEventListener('click', e => {
             return;
         }
         case 'wipe':
-            if (!confirm('Delete all workouts and plans from this device? This cannot be undone.')) return;
+            if (!confirm(Sync.connected()
+                ? 'Delete all workouts and plans from this device and from your Google Sheet? This cannot be undone.'
+                : 'Delete all workouts and plans from this device? This cannot be undone.')) return;
             db = { plans: [], sessions: [], draft: null, settings: { rest: 90 } };
+            Sync.replaceAll();
+            break;
+        case 'sync-connect': {
+            const url = document.getElementById('sync-url').value;
+            const key = document.getElementById('sync-key').value;
+            const reset = msg => {
+                el.disabled = false;
+                el.textContent = 'Connect';
+                document.getElementById('sync-error').textContent = msg || '';
+            };
+            reset();
+            el.disabled = true;
+            el.textContent = 'Connecting…';
+            Sync.connect(url, key).then(done => {
+                if (!done) return reset();
+                toast('Connected to your Google Sheet');
+                render();
+            }).catch(err => reset(err.message));
+            return;
+        }
+        case 'sync-now': return Sync.now();
+        case 'sync-disconnect':
+            if (!confirm('Stop syncing with the Google Sheet? Your workouts stay on this phone and in the sheet.')) return;
+            Sync.disconnect();
             break;
         default: return;
     }
@@ -601,6 +684,7 @@ app.addEventListener('change', e => {
         db.draft.date = t.value;
     } else if (ds.pf) {
         findPlan(ds.plan)[ds.pf] = t.value.trim() || 'Workout';
+        Sync.savePlans();
     } else if (ds.exf) {
         const ex = findExercise(ds.ex);
         if (ds.exf === 'name') ex.name = t.value.trim() || 'Exercise';
@@ -611,18 +695,21 @@ app.addEventListener('change', e => {
             ex[ds.exf] = n;
             if (ex.repMin > ex.repMax) [ex.repMin, ex.repMax] = [ex.repMax, ex.repMin];
         }
+        Sync.savePlans();
     } else if (ds.setting === 'rest') {
         const n = num(t.value);
         if (n > 0) db.settings.rest = Math.round(n);
+        Sync.savePlans();
     } else if (ds.act === 'import') {
         const file = t.files[0];
         if (!file) return;
         file.text().then(text => {
             const data = JSON.parse(text);
             if (!Array.isArray(data.plans) || !Array.isArray(data.sessions)) throw new Error('bad file');
-            if (!confirm(`Replace everything on this device with the backup (${data.sessions.length} workouts)?`)) return;
+            if (!confirm(`Replace everything on this device${Sync.connected() ? ' and in your Google Sheet' : ''} with the backup (${data.sessions.length} workouts)?`)) return;
             db = Object.assign({ draft: null, settings: { rest: 90 } }, data);
             save();
+            Sync.replaceAll();
             toast('Backup imported');
             render();
         }).catch(() => toast('That file is not a workout backup'));
@@ -635,3 +722,4 @@ app.addEventListener('change', e => {
 });
 
 render();
+Sync.start();
